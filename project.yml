@@ -14,7 +14,16 @@ targets:
   Roadit:
     type: application
     platform: iOS
-    sources: [Roadit]
+    # All files live in the repo root. The app gets every .swift file except the
+    # widget extension's two files and the test file.
+    sources:
+      - path: .
+        includes:
+          - "*.swift"
+        excludes:
+          - RoaditDrivingLiveActivity.swift
+          - RoaditWidgetsBundle.swift
+          - RoaditCommandParserTests.swift
     dependencies:
       - target: RoaditWidgets
     info:
@@ -49,8 +58,9 @@ targets:
     type: app-extension
     platform: iOS
     sources:
-      - RoaditWidgets
-      - Roadit/Shared
+      - RoaditDrivingLiveActivity.swift
+      - RoaditWidgetsBundle.swift
+      - RoaditDrivingActivity.swift   # shared with the app
     info:
       path: Config/RoaditWidgets-Info.plist
       properties:
@@ -70,7 +80,8 @@ targets:
   RoaditTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [RoaditTests]
+    sources:
+      - RoaditCommandParserTests.swift
     dependencies:
       - target: Roadit
     settings:
