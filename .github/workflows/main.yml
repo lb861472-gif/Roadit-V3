@@ -1,99 +1,63 @@
-name: Roadit
-options:
-  bundleIdPrefix: com.roadit
-  deploymentTarget:
-    iOS: "17.0"
-settings:
-  base:
-    SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2"
-    # Filled by CI from the OHGO_API_KEY repository secret. Never commit the key.
-    OHGO_API_KEY: ""
-targets:
-  Roadit:
-    type: application
-    platform: iOS
-    # All files live in the repo root. The app gets every .swift file except the
-    # widget extension's two files and the test file.
-    sources:
-      - path: .
-        includes:
-          - "*.swift"
-        excludes:
-          - RoaditDrivingLiveActivity.swift
-          - RoaditWidgetsBundle.swift
-          - RoaditCommandParserTests.swift
-    dependencies:
-      - target: RoaditWidgets
-    info:
-      path: Config/Info.plist
-      properties:
-        CFBundleDisplayName: Roadit
-        UILaunchScreen: {}
-        UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [location, audio]
-        NSLocationWhenInUseUsageDescription: Roadit shows your position and records your drives.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Roadit tracks drives in the background so your trips are saved automatically, even with the screen off.
-        NSMotionUsageDescription: Roadit uses motion data to tell when you have stepped out of the car.
-        NSMicrophoneUsageDescription: Roadit AI listens only when you ask it to, so you can ask about your drives hands-free. Recordings are never saved.
-        NSSpeechRecognitionUsageDescription: Roadit AI turns what you say into text to answer questions about your drives. Audio is not stored.
-        NSSupportsLiveActivities: true
-        OHGOAPIKey: $(OHGO_API_KEY)
-        CFBundleURLTypes:
-          - CFBundleURLName: com.roadit.app
-            CFBundleURLSchemes: [roadit]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.roadit.app
-        TARGETED_DEVICE_FAMILY: "1"
-        CODE_SIGNING_ALLOWED: "NO"
-        CODE_SIGNING_REQUIRED: "NO"
-        CODE_SIGN_IDENTITY: ""
+name: Build unsigned IPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
-  # Live Activity (Lock Screen + Dynamic Island) for Driving Mode.
-  RoaditWidgets:
-    type: app-extension
-    platform: iOS
-    sources:
-      - RoaditDrivingLiveActivity.swift
-      - RoaditWidgetsBundle.swift
-      - RoaditDrivingActivity.swift   # shared with the app
-    info:
-      path: Config/RoaditWidgets-Info.plist
-      properties:
-        CFBundleDisplayName: Roadit
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.roadit.app.widgets
-        TARGETED_DEVICE_FAMILY: "1"
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
-        APPLICATION_EXTENSION_API_ONLY: "YES"
-        CODE_SIGNING_ALLOWED: "NO"
-        CODE_SIGNING_REQUIRED: "NO"
-        CODE_SIGN_IDENTITY: ""
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
 
-  RoaditTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - RoaditCommandParserTests.swift
-    dependencies:
-      - target: Roadit
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: "YES"
-        PRODUCT_BUNDLE_IDENTIFIER: com.roadit.app.tests
-        CODE_SIGNING_ALLOWED: "NO"
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
 
-schemes:
-  Roadit:
-    build:
-      targets:
-        Roadit: all
-    test:
-      targets: [RoaditTests]
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (no signing)
+        env:
+          OHGO_API_KEY: ${{ secrets.OHGO_API_KEY }}
+        run: |
+          xcodebuild -project Roadit.xcodeproj -scheme Roadit \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            OHGO_API_KEY="$OHGO_API_KEY" build
+
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Roadit.app Payload/
+          zip -qr Roadit.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Roadit-unsigned-ipa
+          path: Roadit.ipa
+
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Unit tests (command parser)
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
+          xcodebuild test -project Roadit.xcodeproj -scheme Roadit \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            CODE_SIGNING_ALLOWED=NO
